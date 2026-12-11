@@ -3,3 +3,4 @@ build/
 .idea/
 local.properties
 *.apk
+!app/livephototools.jks

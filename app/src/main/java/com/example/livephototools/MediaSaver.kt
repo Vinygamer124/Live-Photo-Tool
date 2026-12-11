@@ -1,5 +1,6 @@
 package com.example.livephototools
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -41,4 +42,42 @@ object MediaSaver {
         }
         return uri
     }
+
+    /** Liệt kê file app đã tạo (Pictures/Movies/LivePhotoTools), mới nhất trước. */
+    fun list(ctx: Context): List<LibItem> {
+        val out = ArrayList<LibItem>()
+        fun query(collection: Uri, video: Boolean) {
+            runCatching {
+                val proj = arrayOf(
+                    MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED
+                )
+                ctx.contentResolver.query(
+                    collection, proj,
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("%$FOLDER%"), null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        out += LibItem(
+                            ContentUris.withAppendedId(collection, c.getLong(0)),
+                            c.getString(1) ?: "", c.getLong(2), c.getLong(3), video
+                        )
+                    }
+                }
+            }
+        }
+        query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
+        query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+        return out.sortedByDescending { it.dateSec }
+    }
+
+    fun delete(ctx: Context, uri: Uri): Boolean =
+        runCatching { ctx.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
 }
+
+data class LibItem(
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val dateSec: Long,
+    val isVideo: Boolean
+)

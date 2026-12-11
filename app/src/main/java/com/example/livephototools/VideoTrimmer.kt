@@ -18,7 +18,9 @@ import kotlin.coroutines.resumeWithException
 
 /** Cắt video [startMs, endMs] ra file MP4 (H.264 + AAC) bằng Media3 Transformer. */
 object VideoTrimmer {
-    suspend fun trim(ctx: Context, src: Uri, startMs: Long, endMs: Long, out: File) {
+    suspend fun trim(
+        ctx: Context, src: Uri, startMs: Long, endMs: Long, out: File, removeAudio: Boolean = false
+    ) {
         if (out.exists()) out.delete()
         // Transformer cần chạy trên thread có Looper => Main.
         withContext(Dispatchers.Main) {
@@ -28,7 +30,7 @@ object VideoTrimmer {
                     .setEndPositionMs(endMs)
                     .build()
                 val item = MediaItem.Builder().setUri(src).setClippingConfiguration(clip).build()
-                val edited = EditedMediaItem.Builder(item).build()
+                val edited = EditedMediaItem.Builder(item).setRemoveAudio(removeAudio).build()
 
                 val transformer = Transformer.Builder(ctx)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
