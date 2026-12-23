@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.effect.Crop
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
@@ -19,7 +21,8 @@ import kotlin.coroutines.resumeWithException
 /** Cắt video [startMs, endMs] ra file MP4 (H.264 + AAC) bằng Media3 Transformer. */
 object VideoTrimmer {
     suspend fun trim(
-        ctx: Context, src: Uri, startMs: Long, endMs: Long, out: File, removeAudio: Boolean = false
+        ctx: Context, src: Uri, startMs: Long, endMs: Long, out: File, removeAudio: Boolean = false,
+        crop: CropRect? = null
     ) {
         if (out.exists()) out.delete()
         // Transformer cần chạy trên thread có Looper => Main.
@@ -30,7 +33,13 @@ object VideoTrimmer {
                     .setEndPositionMs(endMs)
                     .build()
                 val item = MediaItem.Builder().setUri(src).setClippingConfiguration(clip).build()
-                val edited = EditedMediaItem.Builder(item).setRemoveAudio(removeAudio).build()
+                val builder = EditedMediaItem.Builder(item).setRemoveAudio(removeAudio)
+                if (crop != null && !crop.isFull) {
+                    // Media3 dùng toạ độ -1..1, trục y hướng lên.
+                    val effect = Crop(2 * crop.l - 1, 2 * crop.r - 1, 1 - 2 * crop.b, 1 - 2 * crop.t)
+                    builder.setEffects(Effects(emptyList(), listOf(effect)))
+                }
+                val edited = builder.build()
 
                 val transformer = Transformer.Builder(ctx)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)

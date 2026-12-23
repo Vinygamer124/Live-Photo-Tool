@@ -8,7 +8,11 @@ object MotionPhotoBuilder {
     fun build(jpeg: ByteArray, mp4: ByteArray, presentationUs: Long = 0L): ByteArray {
         require(jpeg.size > 4 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte()) { "Ảnh bìa không phải JPEG" }
 
-        val xmp = xmp(mp4.size, presentationUs)
+        // Samsung Gallery tìm video qua khối SEF ở cuối file, không chỉ qua XMP.
+        val header = sefHeader()
+        val footer = sefFooter(header.size + mp4.size)
+        // Độ dài video trong XMP tính từ 'ftyp' đến hết file (gồm cả đuôi SEF).
+        val xmp = xmp(mp4.size + footer.size, header.size, presentationUs)
         val payload = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.ISO_8859_1) +
             xmp.toByteArray(Charsets.UTF_8)
         val segLen = payload.size + 2
@@ -26,11 +30,32 @@ object MotionPhotoBuilder {
         out.write(segLen shr 8); out.write(segLen and 0xFF)
         out.write(payload)
         out.write(jpeg, pos, jpeg.size - pos)
+        out.write(header)
         out.write(mp4)
+        out.write(footer)
         return out.toByteArray()
     }
 
-    private fun xmp(videoLen: Int, presentationUs: Long): String = """<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+    private fun le32(v: Int) = byteArrayOf(
+        v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte()
+    )
+
+    private fun ascii(s: String) = s.toByteArray(Charsets.US_ASCII)
+
+    /** Đầu khối SEF "MotionPhoto_Data" (loại 0x0A30), đứng ngay trước video. */
+    private fun sefHeader(): ByteArray {
+        val name = ascii("MotionPhoto_Data")
+        return byteArrayOf(0, 0, 0x30, 0x0A) + le32(name.size) + name
+    }
+
+    /** Bảng chỉ mục SEFH ... SEFT, đứng sau video. */
+    private fun sefFooter(blockSize: Int): ByteArray {
+        val dir = ascii("SEFH") + le32(107) + le32(1) +
+            byteArrayOf(0, 0, 0x30, 0x0A) + le32(blockSize) + le32(blockSize)
+        return dir + le32(dir.size) + ascii("SEFT")
+    }
+
+    private fun xmp(videoLen: Int, padding: Int, presentationUs: Long): String = """<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 5.1.0-jc003">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
@@ -47,7 +72,7 @@ object MotionPhotoBuilder {
    <Container:Directory>
     <rdf:Seq>
      <rdf:li rdf:parseType="Resource">
-      <Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/>
+      <Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="$padding"/>
      </rdf:li>
      <rdf:li rdf:parseType="Resource">
       <Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="$videoLen" Item:Padding="0"/>

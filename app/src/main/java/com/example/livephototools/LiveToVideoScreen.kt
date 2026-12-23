@@ -2,6 +2,18 @@ package com.example.livephototools
 
 import android.content.Context
 import android.net.Uri
+import android.graphics.Bitmap
+import android.widget.VideoView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +62,10 @@ class LiveToVideoState {
     var saved by mutableStateOf<Uri?>(null)
     var savedName by mutableStateOf("")
     var token by mutableIntStateOf(0)
+    var view by mutableIntStateOf(0)               // 0 = video, 1 = ảnh
+    var videoCrop by mutableStateOf(CropRect())
+    var imageCrop by mutableStateOf(CropRect())
+    var savedMime by mutableStateOf("video/mp4")
 
     fun clearTemp() {
         extracted?.file?.delete()
@@ -57,6 +73,7 @@ class LiveToVideoState {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun LiveToVideoScreen(st: LiveToVideoState, onCreated: () -> Unit) {
     val ctx = LocalContext.current
@@ -70,99 +87,124 @@ fun LiveToVideoScreen(st: LiveToVideoState, onCreated: () -> Unit) {
             st.notFound = false
             st.error = null
             st.analyzing = true
+            st.videoCrop = CropRect(); st.imageCrop = CropRect(); st.view = 0
             val my = ++st.token
             scope.launch { analyze(ctx, st, uri, my) }
         }
     }
     val pickImage = { picker.launch(arrayOf("image/*")) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        HeroCard(
-            "Live Photo → Video",
-            "Tách đoạn video nhúng trong ảnh chuyển động (Motion Photo) ra file MP4 gốc, không mất chất lượng.",
-            listOf("Không quảng cáo", "Không cần mạng", "Giữ nguyên chất lượng")
-        )
-
-        SectionCard(
-            "Chọn ảnh Live Photo", step = 1,
-            subtitle = "Ảnh JPEG/HEIC có video nhúng từ Google Pixel, Samsung, Xiaomi…"
-        ) {
-            val uri = st.picked
-            if (uri == null) {
-                PickPlaceholder("Chạm để chọn ảnh", pickImage)
-            } else {
-                ImagePreview(uri)
-                InfoRow("Tên file", st.imgName)
-                InfoRow("Dung lượng", formatBytes(st.imgSize))
-                if (st.imgDims.isNotEmpty()) InfoRow("Kích thước ảnh", st.imgDims)
-                OutlinedButton(onClick = pickImage, modifier = Modifier.fillMaxWidth()) { Text("Chọn ảnh khác") }
-            }
+    val uri = st.picked
+    if (uri == null) {
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            PickPlaceholder("Chạm để chọn ảnh Live Photo", pickImage)
         }
+        return
+    }
 
-        if (st.picked != null) {
-            SectionCard("Phân tích & xem thử", step = 2, subtitle = "Kiểm tra ảnh có chứa video nhúng hay không") {
-                if (st.analyzing) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("Đang phân tích ảnh…")
-                }
-                st.error?.let { StatusBanner(BannerKind.Error, "Lỗi: $it") }
-                if (st.notFound) {
-                    StatusBanner(
-                        BannerKind.Error,
-                        "Ảnh này không chứa video nhúng. Live Photo của iPhone gồm ảnh + file .MOV riêng — " +
-                            "file .MOV chính là video, bạn có thể dùng trực tiếp."
+    val photo by produceState<Bitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) { MediaUtil.loadBitmap(ctx, uri, 1080) }
+    }
+    val ex = st.extracted
+    val videoFrame by produceState<Bitmap?>(null, ex) {
+        value = ex?.let { withContext(Dispatchers.IO) { MediaUtil.frameAt(ctx, Uri.fromFile(it.file), 0L) } }
+    }
+    val showVideo = st.view == 0 && ex != null
+    val source = if (showVideo) videoFrame else photo
+    val crop = if (showVideo) st.videoCrop else st.imageCrop
+    var cropping by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (showVideo && crop.isFull && ex != null && ex.meta.width > 0 && ex.meta.height > 0) {
+                key(ex.file) {
+                    AndroidView(
+                        modifier = Modifier.aspectRatio(ex.meta.width.toFloat() / ex.meta.height),
+                        factory = { c ->
+                            VideoView(c).apply {
+                                setVideoURI(Uri.fromFile(ex.file))
+                                setOnPreparedListener { mp -> mp.isLooping = true; start() }
+                                setOnClickListener { if (isPlaying) pause() else start() }
+                            }
+                        }
                     )
                 }
-                st.extracted?.let { ex ->
-                    StatusBanner(BannerKind.Success, "Đã phát hiện video nhúng trong ảnh.")
-                    VideoPreview(Uri.fromFile(ex.file), 300)
-                    InfoRow("Dung lượng video", formatBytes(ex.file.length()))
-                    InfoRow("Thời lượng", formatDuration(ex.meta.durationMs))
-                    if (ex.meta.width > 0) InfoRow("Độ phân giải", "${ex.meta.width} × ${ex.meta.height}")
-                    if (ex.meta.fps > 0f) InfoRow("Tốc độ khung hình", String.format("%.0f fps", ex.meta.fps))
-                    if (ex.meta.bitrate > 0) InfoRow("Bitrate", formatBitrate(ex.meta.bitrate))
+            } else if (!showVideo && ex != null) {
+                LivePreview(
+                    video = Uri.fromFile(ex.file), startMs = 0, endMs = ex.meta.durationMs.toInt(),
+                    width = ex.meta.width, height = ex.meta.height, crop = st.videoCrop,
+                    mute = false, modifier = Modifier.fillMaxSize()
+                ) { CroppedPreview(source, crop, Modifier.fillMaxSize()) }
+            } else {
+                CroppedPreview(source, crop, Modifier.fillMaxSize())
+            }
+        }
+        Text(
+            if (showVideo && ex != null) "${formatDuration(ex.meta.durationMs)} · ${ex.meta.width}×${ex.meta.height} · ${formatBytes(ex.file.length())}"
+            else "${st.imgName} · ${st.imgDims} · ${formatBytes(st.imgSize)}",
+            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall
+        )
+        if (st.analyzing || st.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        st.error?.let { StatusBanner(BannerKind.Error, "Lỗi: $it") }
+        if (st.notFound) StatusBanner(BannerKind.Error, "Ảnh này không chứa video nhúng.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(showVideo, { st.view = 0; st.saved = null }, { Text("Video") }, enabled = ex != null)
+            FilterChip(!showVideo, { st.view = 1; st.saved = null }, { Text("Ảnh") })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(pickImage, Modifier.weight(1f), enabled = !st.saving) { Text("Đổi ảnh") }
+            OutlinedButton({ cropping = true }, Modifier.weight(1f), enabled = source != null && !st.saving) {
+                Text(if (showVideo) "Crop video" else "Crop ảnh")
+            }
+        }
+        st.saved?.let { out ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton({ openUri(ctx, out, st.savedMime) }, Modifier.weight(1f)) { Text("Mở") }
+                FilledTonalButton({ shareUri(ctx, out, st.savedMime) }, Modifier.weight(1f)) { Text("Chia sẻ") }
+            }
+        }
+        BigButton(
+            if (showVideo) "Lưu video" else "Lưu ảnh", icon = Icons.Rounded.Check,
+            enabled = source != null && !st.analyzing, busy = st.saving
+        ) {
+            scope.launch {
+                st.saving = true; st.error = null; st.saved = null
+                val tmp = File(ctx.cacheDir, "crop_${System.currentTimeMillis()}.mp4")
+                try {
+                    val stamp = System.currentTimeMillis()
+                    val out = if (showVideo && ex != null) {
+                        var file = ex.file
+                        if (!crop.isFull) {
+                            VideoTrimmer.trim(ctx, Uri.fromFile(ex.file), 0L, ex.meta.durationMs, tmp, crop = crop)
+                            file = tmp
+                        }
+                        withContext(Dispatchers.IO) {
+                            MediaSaver.saveVideo(ctx, "LivePhoto_$stamp.mp4") { os -> file.inputStream().use { it.copyTo(os) } }
+                        }
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            val bmp = MediaUtil.loadBitmap(ctx, uri, 4096)?.cropped(crop) ?: error("Không đọc được ảnh")
+                            MediaSaver.savePhoto(ctx, "Photo_$stamp.jpg") { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                        }
+                    }
+                    st.savedMime = if (showVideo) "video/mp4" else "image/jpeg"
+                    st.saved = out
+                    onCreated()
+                } catch (e: Exception) {
+                    st.error = e.message ?: "Không lưu được"
+                } finally {
+                    tmp.delete()
+                    st.saving = false
                 }
             }
         }
+    }
 
-        st.extracted?.let { ex ->
-            SectionCard("Lưu video", step = 3, subtitle = "Lưu vào Movies/LivePhotoTools") {
-                if (st.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-                BigButton(
-                    if (st.saved == null) "Lưu video vào thư viện" else "Lưu thêm một bản nữa",
-                    icon = Icons.Rounded.Check, busy = st.saving
-                ) {
-                    scope.launch {
-                        st.saving = true; st.error = null
-                        try {
-                            val name = "LivePhoto_${System.currentTimeMillis()}.mp4"
-                            val out = withContext(Dispatchers.IO) {
-                                MediaSaver.saveVideo(ctx, name) { os -> ex.file.inputStream().use { it.copyTo(os) } }
-                            }
-                            st.saved = out; st.savedName = name
-                            onCreated()
-                        } catch (e: Exception) {
-                            st.error = e.message ?: "Không lưu được"
-                        } finally {
-                            st.saving = false
-                        }
-                    }
-                }
-                st.saved?.let { out ->
-                    StatusBanner(BannerKind.Success, "Đã lưu ${st.savedName} vào Movies/LivePhotoTools")
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = { openUri(ctx, out, "video/mp4") }, modifier = Modifier.weight(1f)
-                        ) { Text("Mở video") }
-                        FilledTonalButton(
-                            onClick = { shareUri(ctx, out, "video/mp4") }, modifier = Modifier.weight(1f)
-                        ) { Text("Chia sẻ") }
-                    }
-                }
-            }
+    val src = source
+    if (cropping && src != null) {
+        CropDialog(src, crop, onDismiss = { cropping = false }) {
+            if (showVideo) st.videoCrop = it else st.imageCrop = it
+            st.saved = null; cropping = false
         }
     }
 }

@@ -6,6 +6,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,6 +63,9 @@ class VideoToLiveState {
     var coverMode by mutableIntStateOf(0)          // 0 = khung trong video, 1 = ảnh riêng
     var coverTime by mutableFloatStateOf(0f)
     var coverUri by mutableStateOf<Uri?>(null)
+    var videoCrop by mutableStateOf(CropRect())
+    var imageCrop by mutableStateOf(CropRect())
+    var panel by mutableIntStateOf(0)              // 0 = cắt đoạn, 1 = ảnh bìa
     var busy by mutableStateOf(false)
     var status by mutableStateOf("")
     var isError by mutableStateOf(false)
@@ -102,7 +112,7 @@ fun VideoToLiveScreen(st: VideoToLiveState, settings: AppSettings, onCreated: ()
             val m = MediaUtil.videoMeta(ctx, uri)
             val d = m.durationMs / 1000f
             st.videoUri = uri; st.meta = m; st.duration = d; st.saved = null
-            st.strip = emptyList()
+            st.strip = emptyList(); st.videoCrop = CropRect()
             st.rangeStart = 0f; st.rangeEnd = minOf(d, MAX_CLIP_SECONDS)
             st.coverTime = 0f
             st.isError = d <= 0f
@@ -110,7 +120,7 @@ fun VideoToLiveScreen(st: VideoToLiveState, settings: AppSettings, onCreated: ()
         }
     }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { st.coverUri = uri; st.coverMode = 1; st.saved = null }
+        if (uri != null) { st.coverUri = uri; st.coverMode = 1; st.imageCrop = CropRect(); st.saved = null }
     }
 
     // Dải khung hình cho thanh cắt
@@ -131,147 +141,93 @@ fun VideoToLiveScreen(st: VideoToLiveState, settings: AppSettings, onCreated: ()
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        HeroCard(
-            "Video → Live Photo",
-            "Cắt đoạn video tối đa ${MAX_CLIP_SECONDS.toInt()} giây, chọn khung ảnh bìa rồi ghép thành Motion Photo " +
-                "đọc được bằng Google Photos / Thư viện Samsung.",
-            listOf("Cắt chính xác", "Chọn ảnh bìa", "Chuẩn Motion Photo")
-        )
+    val useImage = st.coverMode == 1 && st.coverUri != null
+    val image by produceState<Bitmap?>(null, st.coverUri) {
+        val u = st.coverUri
+        value = if (u == null) null else withContext(Dispatchers.IO) { MediaUtil.loadBitmap(ctx, u, 1080) }
+    }
+    val shown = if (useImage) image else coverFrame
+    val crop = if (useImage) st.imageCrop else st.videoCrop
+    var cropping by remember { mutableStateOf(false) }
 
-        // ── Bước 1
-        SectionCard("Chọn video", step = 1, subtitle = "Bất kỳ video nào trên máy") {
-            val v = st.videoUri
-            val m = st.meta
-            if (v == null) {
+    if (st.videoUri == null || st.duration <= 0.1f) {
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PickPlaceholder("Chạm để chọn video") { videoPicker.launch(arrayOf("video/*")) }
-            } else if (m != null) {
-                InfoRow("Tên file", m.name)
-                InfoRow("Dung lượng", formatBytes(m.sizeBytes))
-                InfoRow("Thời lượng", formatDuration(m.durationMs))
-                if (m.width > 0) InfoRow("Độ phân giải", "${m.width} × ${m.height}")
-                if (m.fps > 0f) InfoRow("Tốc độ khung hình", String.format("%.0f fps", m.fps))
-                if (m.bitrate > 0) InfoRow("Bitrate", formatBitrate(m.bitrate))
-                OutlinedButton(
-                    onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth()
-                ) { Text("Chọn video khác") }
+                if (st.isError) StatusBanner(BannerKind.Error, st.status)
             }
-            if (st.isError && st.status.isNotEmpty() && st.duration <= 0f) StatusBanner(BannerKind.Error, st.status)
         }
+        return
+    }
 
-        if (st.videoUri != null && st.duration > 0.1f) {
-            // ── Bước 2
-            SectionCard(
-                "Cắt đoạn video", step = 2,
-                subtitle = "Kéo hai đầu để chọn đoạn (tối đa ${MAX_CLIP_SECONDS.toInt()}s)"
-            ) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LivePreview(
+            video = st.videoUri, startMs = (st.rangeStart * 1000).toInt(), endMs = (st.rangeEnd * 1000).toInt(),
+            width = st.meta?.width ?: 0, height = st.meta?.height ?: 0, crop = st.videoCrop,
+            mute = settings.removeAudio, modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { CroppedPreview(shown, crop, Modifier.fillMaxSize()) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ videoPicker.launch(arrayOf("video/*")) }, Modifier.weight(1f)) { Text("Đổi video") }
+            OutlinedButton({ cropping = true }, Modifier.weight(1f), enabled = shown != null && !st.busy) {
+                Text(if (useImage) "Crop ảnh" else "Crop video")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(st.panel == 0, { st.panel = 0 }, { Text("Cắt đoạn · ${formatSeconds(st.clipLen)}") })
+            FilterChip(st.panel == 1, { st.panel = 1 }, { Text("Ảnh bìa") })
+        }
+        // Chiều cao cố định để giao diện không nhảy khi đổi bảng điều khiển.
+        Column(Modifier.fillMaxWidth().height(164.dp)) {
+            if (st.panel == 0) {
                 FrameStrip(st.strip, st.duration, st.rangeStart, st.rangeEnd)
                 RangeSlider(
                     value = st.rangeStart..st.rangeEnd,
                     valueRange = 0f..st.duration,
-                    onValueChange = { r ->
-                        st.setRange(r.start, r.endInclusive, movedStart = r.start != st.rangeStart)
-                    }
+                    onValueChange = { r -> st.setRange(r.start, r.endInclusive, movedStart = r.start != st.rangeStart) }
                 )
-                InfoRow("Bắt đầu", formatSeconds(st.rangeStart))
-                InfoRow("Kết thúc", formatSeconds(st.rangeEnd))
-                InfoRow("Độ dài đoạn cắt", formatSeconds(st.clipLen))
-
-                Text("Độ dài nhanh", style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(-0.5f to "−0,5", -0.1f to "−0,1", 0.1f to "+0,1", 0.5f to "+0,5").forEach { (d, label) ->
+                        FilledTonalButton({ st.shift(d) }, Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) { Text(label) }
+                    }
+                }
+            } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(1f, 1.5f, 2f, 3f).forEach { len ->
-                        FilterChip(
-                            selected = kotlin.math.abs(st.clipLen - minOf(len, st.duration)) < 0.05f,
-                            onClick = { st.setLength(len) },
-                            label = { Text(formatSeconds(len)) }
-                        )
-                    }
+                    FilterChip(st.coverMode == 0, { st.coverMode = 0; st.saved = null }, { Text("Khung video") })
+                    FilterChip(st.coverMode == 1, {
+                        if (st.coverUri == null) coverPicker.launch(arrayOf("image/*")) else { st.coverMode = 1; st.saved = null }
+                    }, { Text("Ảnh riêng") })
                 }
-                Text("Dịch cả đoạn", style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { st.shift(-0.5f) }, modifier = Modifier.weight(1f)) { Text("−0,5s") }
-                    FilledTonalButton(onClick = { st.shift(-0.1f) }, modifier = Modifier.weight(1f)) { Text("−0,1s") }
-                    FilledTonalButton(onClick = { st.shift(0.1f) }, modifier = Modifier.weight(1f)) { Text("+0,1s") }
-                    FilledTonalButton(onClick = { st.shift(0.5f) }, modifier = Modifier.weight(1f)) { Text("+0,5s") }
-                }
-                if (st.clipLen < MIN_CLIP_SECONDS) {
-                    StatusBanner(BannerKind.Error, "Đoạn cắt quá ngắn (tối thiểu 0,3 giây).")
+                if (st.coverMode == 0 && st.clipLen >= MIN_CLIP_SECONDS) {
+                    Slider(st.coverEff, { st.coverTime = it; st.saved = null }, valueRange = st.rangeStart..st.rangeEnd)
+                    Text("Khung bìa tại ${formatSeconds(st.coverEff)}")
+                } else if (st.coverMode == 1) {
+                    OutlinedButton({ coverPicker.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) { Text("Đổi ảnh bìa") }
                 }
             }
-
-            // ── Bước 3
-            SectionCard("Ảnh bìa", step = 3, subtitle = "Khung tĩnh hiển thị khi chưa phát chuyển động") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = st.coverMode == 0, onClick = { st.coverMode = 0; st.saved = null },
-                        label = { Text("Khung trong video") }
-                    )
-                    FilterChip(
-                        selected = st.coverMode == 1,
-                        onClick = {
-                            if (st.coverUri == null) coverPicker.launch(arrayOf("image/*"))
-                            else { st.coverMode = 1; st.saved = null }
-                        },
-                        label = { Text("Ảnh riêng") }
-                    )
-                }
-                if (st.coverMode == 0) {
-                    coverFrame?.let { BitmapPreview(it) }
-                    if (st.clipLen >= MIN_CLIP_SECONDS) {
-                        Slider(
-                            value = st.coverEff,
-                            onValueChange = { st.coverTime = it; st.saved = null },
-                            valueRange = st.rangeStart..st.rangeEnd
-                        )
-                    }
-                    InfoRow("Khung bìa tại", "${formatSeconds(st.coverEff)} (đoạn cắt: +${formatSeconds(st.coverEff - st.rangeStart)})")
-                } else {
-                    st.coverUri?.let { ImagePreview(it, 260) }
-                    OutlinedButton(
-                        onClick = { coverPicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (st.coverUri == null) "Chọn ảnh bìa" else "Đổi ảnh bìa") }
-                    if (st.coverUri == null) {
-                        StatusBanner(BannerKind.Info, "Chưa chọn ảnh — sẽ dùng khung đầu đoạn cắt làm ảnh bìa.")
-                    }
-                }
+        }
+        if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(
+            if (st.clipLen < MIN_CLIP_SECONDS) "Đoạn cắt tối thiểu 0,3 giây" else st.status,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (st.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall
+        )
+        st.saved?.let { out ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton({ openUri(ctx, out, "image/jpeg") }, Modifier.weight(1f)) { Text("Mở") }
+                FilledTonalButton({ shareUri(ctx, out, "image/jpeg") }, Modifier.weight(1f)) { Text("Chia sẻ") }
             }
+        }
+        BigButton("Tạo Live Photo", icon = Icons.Rounded.Star, enabled = st.clipLen >= MIN_CLIP_SECONDS, busy = st.busy) {
+            create(ctx, st, settings, scope, onCreated)
+        }
+    }
 
-            // ── Bước 4
-            SectionCard("Tạo Live Photo", step = 4, subtitle = "Lưu vào Pictures/LivePhotoTools") {
-                InfoRow("Đoạn cắt", "${formatSeconds(st.rangeStart)} → ${formatSeconds(st.rangeEnd)} (${formatSeconds(st.clipLen)})")
-                InfoRow("Ảnh bìa", if (st.coverMode == 1 && st.coverUri != null) "Ảnh riêng" else "Khung ${formatSeconds(st.coverEff)}")
-                InfoRow("Âm thanh", if (settings.removeAudio) "Tắt tiếng" else "Giữ nguyên")
-                InfoRow("Chất lượng ảnh bìa (JPEG)", "${settings.jpegQuality}%")
-
-                if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (st.status.isNotEmpty() && st.duration > 0f) {
-                    StatusBanner(
-                        if (st.isError) BannerKind.Error else if (st.saved != null) BannerKind.Success else BannerKind.Info,
-                        st.status
-                    )
-                }
-                BigButton(
-                    "Tạo Live Photo", icon = Icons.Rounded.Star,
-                    enabled = st.clipLen >= MIN_CLIP_SECONDS, busy = st.busy
-                ) { create(ctx, st, settings, scope, onCreated) }
-
-                st.saved?.let { out ->
-                    ImagePreview(out, 300)
-                    InfoRow("Tên file", st.savedName)
-                    InfoRow("Dung lượng", formatBytes(st.savedSize))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = { openUri(ctx, out, "image/jpeg") }, modifier = Modifier.weight(1f)) {
-                            Text("Mở trong thư viện")
-                        }
-                        FilledTonalButton(onClick = { shareUri(ctx, out, "image/jpeg") }, modifier = Modifier.weight(1f)) {
-                            Text("Chia sẻ")
-                        }
-                    }
-                }
-            }
+    val src = shown
+    if (cropping && src != null) {
+        CropDialog(src, crop, onDismiss = { cropping = false }) {
+            if (useImage) st.imageCrop = it else st.videoCrop = it
+            st.saved = null; cropping = false
         }
     }
 }
@@ -291,7 +247,9 @@ private fun create(
         try {
             val startMs = (st.rangeStart * 1000).toLong()
             val endMs = (st.rangeEnd * 1000).toLong()
-            VideoTrimmer.trim(ctx, v, startMs, endMs, tmp, settings.removeAudio)
+            val videoCrop = st.videoCrop
+            val imageCrop = st.imageCrop
+            VideoTrimmer.trim(ctx, v, startMs, endMs, tmp, settings.removeAudio, videoCrop)
 
             st.status = "Đang ghép Live Photo…"
             val name = "MotionPhoto_${System.currentTimeMillis()}.jpg"
@@ -302,8 +260,9 @@ private fun create(
             val presentationUs = if (useImage) 0L else ((effCover - st.rangeStart) * 1_000_000).toLong().coerceAtLeast(0L)
             val photo = withContext(Dispatchers.IO) {
                 val mp4 = tmp.readBytes()
-                val cover = (if (useImage) MediaUtil.loadBitmap(ctx, st.coverUri!!, 4096) else null)
-                    ?: MediaUtil.frameAt(ctx, v, coverUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                val own = if (useImage) MediaUtil.loadBitmap(ctx, st.coverUri!!, 4096) else null
+                val cover = own?.cropped(imageCrop)
+                    ?: MediaUtil.frameAt(ctx, v, coverUs, MediaMetadataRetriever.OPTION_CLOSEST)?.cropped(videoCrop)
                     ?: error("Không lấy được ảnh bìa")
                 val jpg = ByteArrayOutputStream().also {
                     cover.compress(Bitmap.CompressFormat.JPEG, settings.jpegQuality, it)

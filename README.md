@@ -1,4 +1,4 @@
-# Live Photo Tools (Kotlin / Jetpack Compose) — v2.0
+# Live Photo Tools (Kotlin / Jetpack Compose) — v3.1
 
 Giao diện 4 tab:
 - **Live → Video**: chọn ảnh Motion Photo → phân tích (dung lượng, thời lượng, độ phân giải, fps, bitrate) → xem thử video nhúng → lưu `Movies/LivePhotoTools`, mở / chia sẻ.
@@ -16,7 +16,7 @@ Lưu ý: keystore nằm trong repo nên chỉ phù hợp để tự phát hành/
 SHA-256: `02:82:AD:D7:05:02:6B:7F:1C:D2:6D:E5:B2:5D:1D:D4:AB:25:9C:CB:D6:FD:71:AF:26:75:9E:43:62:4E:37:89`
 
 ## Build
-1. Đẩy lên GitHub → Actions tự build, tải artifact `LivePhotoTools-apk` (có `app-release.apk` và `app-debug.apk`).
+1. Đẩy lên GitHub → Actions tự build, tải artifact `LivePhotoTools-apk` (có `app-release.apk`).
 2. Hoặc mở bằng Android Studio (Koala 2024.1.1+), Build > Build APK(s). Dòng lệnh: `gradle assembleRelease`.
 
 ## Tài nguyên

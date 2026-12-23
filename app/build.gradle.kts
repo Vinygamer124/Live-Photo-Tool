@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.livephototools"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 4
+        versionName = "3.1"
     }
     // Chữ ký CỐ ĐỊNH: debug và release đều ký bằng cùng một keystore nằm trong repo,
     // nên mọi bản build (kể cả từ GitHub Actions) đều cài đè lên nhau được.
@@ -28,7 +28,10 @@ android {
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("fixed") }
         getByName("release") {
-            isMinifyEnabled = false
+            // R8: bỏ mã và tài nguyên không dùng tới, giảm mạnh dung lượng APK.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("fixed")
         }
     }
@@ -53,4 +56,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.media3:media3-common:1.4.1")
     implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
 }
